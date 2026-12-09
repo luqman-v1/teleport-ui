@@ -1,7 +1,7 @@
 {
   "name": "teleport-ui",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,11 +10,11 @@
     "tauri": "tauri"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "~2.11.0",
     "vite": "^6"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-shell": "^2"
+    "@tauri-apps/api": "~2.11.0",
+    "@tauri-apps/plugin-shell": "~2.3.5"
   }
 }

@@ -1,10 +1,10 @@
 .PHONY: dev build clean
 
 dev:
-	source "$$HOME/.cargo/env" && npm run tauri dev
+	source "$$HOME/.cargo/env" && bun run tauri dev
 
 build:
-	source "$$HOME/.cargo/env" && npm run tauri build
+	source "$$HOME/.cargo/env" && bun run tauri build
 
 clean:
 	rm -rf src-tauri/target

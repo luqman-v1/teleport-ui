@@ -4,7 +4,7 @@ import { state } from './state.js'
 import { escapeHtml, showToast } from './utils.js'
 import { getOrCreateSession, appendTerminal, showInputModal } from './terminal.js'
 import { startTimer, stopTimer } from './timer.js'
-import { renderDatabases, updateConnectionUI, updateStatusBadge } from './database.js'
+import { renderDatabases, syncConnectionUI } from './database.js'
 import { notifyAuthRequired, clearAuthRequired } from './notifications.js'
 
 export function setupProxyListeners() {
@@ -37,8 +37,7 @@ async function startProxySession(db, accessType, provider, port) {
     sess.isRunning = true
     sess.streamBuffer = ''
 
-    updateConnectionUI(true)
-    updateStatusBadge(true)
+    syncConnectionUI(sess)
     renderDatabases()
     startTimer(sess)
 
@@ -60,8 +59,7 @@ async function startProxySession(db, accessType, provider, port) {
             if (sess.sessionGen !== thisGen) return
             sess.isRunning = false
             stopTimer(sess)
-            updateConnectionUI(false)
-            updateStatusBadge(false)
+            syncConnectionUI(sess)
             renderDatabases()
             appendTerminal(sess, `\n<span class="terminal-line-info">=> [Connection Closed]\n</span>`)
             clearAuthRequired(db.id)
@@ -87,11 +85,11 @@ async function startProxySession(db, accessType, provider, port) {
 
         if (lower.includes('password:') || lower.includes('enter password')) {
             notifyAuthRequired(db.id)
-            showInputModal(`🔑 Password for ${db.label}`, 'password', sess)
+            showInputModal(`Password for ${db.label}`, 'password', sess)
             sess.streamBuffer = ''
         } else if (lower.includes('otp') || lower.includes('token:') || lower.includes('authenticator') || lower.includes('mfa') || lower.includes('security key')) {
             notifyAuthRequired(db.id)
-            showInputModal(`📱 OTP for ${db.label}`, 'text', sess)
+            showInputModal(`OTP for ${db.label}`, 'text', sess)
             sess.streamBuffer = ''
         }
     })
@@ -119,8 +117,7 @@ async function startProxySession(db, accessType, provider, port) {
         appendTerminal(sess, `<span class="terminal-line-error">Error: ${escapeHtml(String(err))}\n</span>`)
         sess.isRunning = false
         stopTimer(sess)
-        updateConnectionUI(false)
-        updateStatusBadge(false)
+        syncConnectionUI(sess)
         showToast(`Failed to start proxy: ${err}`, 'error')
         clearAuthRequired(db.id)
     }

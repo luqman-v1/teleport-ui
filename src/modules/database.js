@@ -56,6 +56,8 @@ function createDBItem(db) {
     const item = document.createElement('div')
     item.className = 'db-item' + (state.currentDb?.id === db.id ? ' active' : '')
     item.dataset.dbId = db.id
+    item.tabIndex = 0
+    item.setAttribute('role', 'button')
 
     const isRunning = sess.isRunning
     item.innerHTML = `
@@ -63,19 +65,27 @@ function createDBItem(db) {
             <h4>${escapeHtml(db.label)}</h4>
             <div class="db-item-actions">
                 <div class="status-dot-sm ${isRunning ? 'active' : ''}"></div>
-                <button type="button" class="delete-btn" data-id="${db.id}" title="Delete">
+                <button type="button" class="delete-btn" data-id="${db.id}" title="Delete" aria-label="Delete ${escapeHtml(db.label)}">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>
                     </svg>
                 </button>
             </div>
         </div>
-        <p>${escapeHtml(db.db_name)}</p>
+        <p>${escapeHtml(db.db_name || db.db_instance)}</p>
     `
 
     item.addEventListener('click', (e) => {
         if (e.target.closest('.delete-btn')) return
         selectDatabase(db, item)
+    })
+
+    item.addEventListener('keydown', (e) => {
+        if (e.target !== item) return
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            selectDatabase(db, item)
+        }
     })
 
     item.addEventListener('dblclick', (e) => {
@@ -138,6 +148,7 @@ export function selectDatabase(db, element) {
 
     document.getElementById('selectedDbTitle').textContent = db.label
     document.getElementById('selectedDbInstance').textContent = db.db_instance
+    applyDbType(db)
 
     const sess = getOrCreateSession(db)
 
@@ -152,6 +163,7 @@ export function selectDatabase(db, element) {
     document.getElementById('localPort').value = sess.port
     updateConnectionUI(sess.isRunning)
     updateStatusBadge(sess.isRunning)
+    updateEndpoint(sess)
 
     // Show/hide timer for this session
     if (sess.isRunning && sess.timerStart) {
@@ -215,4 +227,24 @@ export function updateStatusBadge(isRunning) {
         el.classList.remove('running')
         text.textContent = 'Idle'
     }
+}
+
+export function syncConnectionUI(sess) {
+    if (state.currentDb?.id !== sess.dbId) return
+    updateConnectionUI(sess.isRunning)
+    updateStatusBadge(sess.isRunning)
+    updateEndpoint(sess)
+}
+
+function updateEndpoint(sess) {
+    const el = document.getElementById('connectEndpoint')
+    el.textContent = `localhost:${sess.port}`
+    el.classList.toggle('hidden', !sess.isRunning)
+}
+
+// Access type and provider only choose the db user for SQL databases; Redis tunnels need neither
+export function applyDbType(db) {
+    const isRedis = db.db_type === 'redis'
+    document.getElementById('accessType').closest('.form-group').classList.toggle('hidden', isRedis)
+    document.getElementById('provider').closest('.form-group').classList.toggle('hidden', isRedis)
 }

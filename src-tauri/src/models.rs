@@ -10,6 +10,9 @@ pub struct Database {
     pub port: String,
     #[serde(default)]
     pub group: String,
+    // "redis" connects through a plain tunnel; anything else is a SQL database that needs a db user and name
+    #[serde(default)]
+    pub db_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

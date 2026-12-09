@@ -1,24 +1,53 @@
 use crate::models::{ConnectRequest, Database, GlobalConfig, ProxyEvent};
 use crate::store::DataStore;
-use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 // ===== STATE for active PTY sessions =====
+static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
+
+pub struct PtySession {
+    // Identifies this run, so a finishing thread never removes a newer session of the same db
+    id: u64,
+    writer: Box<dyn Write + Send>,
+    // The reader thread blocks in read() while tsh is silent, so stopping has to kill the child
+    killer: Box<dyn ChildKiller + Send + Sync>,
+}
+
 pub struct PtySessions {
-    // db_id -> PTY writer (stdin)
-    pub writers: HashMap<String, Box<dyn Write + Send>>,
-    // db_id -> kill signal sender
-    pub killers: HashMap<String, std::sync::mpsc::SyncSender<()>>,
+    // db_id -> running session
+    sessions: HashMap<String, PtySession>,
+    // db_id -> newest run started. An older run that finishes later must stay silent, or its
+    // trailing output and `closed` event would be taken for the new run's by the frontend
+    latest: HashMap<String, u64>,
 }
 
 impl PtySessions {
     pub fn new() -> Self {
         Self {
-            writers: HashMap::new(),
-            killers: HashMap::new(),
+            sessions: HashMap::new(),
+            latest: HashMap::new(),
+        }
+    }
+
+    fn begin(&mut self, db_id: &str) -> u64 {
+        self.stop(db_id);
+        let run_id = NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed);
+        self.latest.insert(db_id.to_string(), run_id);
+        run_id
+    }
+
+    fn is_latest(&self, db_id: &str, run_id: u64) -> bool {
+        self.latest.get(db_id) == Some(&run_id)
+    }
+
+    fn stop(&mut self, db_id: &str) {
+        if let Some(mut session) = self.sessions.remove(db_id) {
+            let _ = session.killer.kill();
         }
     }
 }
@@ -52,7 +81,7 @@ pub fn save_config(config: GlobalConfig, store: State<'_, Arc<DataStore>>) -> Re
     store.save_config(config)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn tsh_logout() -> Result<(), String> {
     let path_env = match std::env::var("PATH") {
         Ok(p) => format!("{}:/usr/local/bin:/opt/homebrew/bin", p),
@@ -86,14 +115,8 @@ pub async fn start_proxy(
 ) -> Result<(), String> {
     let db_id = request.db_id.clone();
 
-    // Kill existing session for this db_id if any
-    {
-        let mut sess = sessions.lock().unwrap();
-        if let Some(killer) = sess.killers.remove(&db_id) {
-            let _ = killer.try_send(());
-        }
-        sess.writers.remove(&db_id);
-    }
+    // Stops the previous run for this db_id, if any, and claims the newest run id
+    let run_id = sessions.lock().unwrap().begin(&db_id);
 
     // Look up DB
     let dbs = store.get_databases();
@@ -104,37 +127,17 @@ pub async fn start_proxy(
 
     let cfg = store.get_config();
 
-    // Build tsh command
-    let db_user = if request.access_type == "write" {
-        "telewriter"
-    } else {
-        "telereader"
-    };
-
-    let tsh_db_user = if request.provider == "gcp" {
-        format!("{}@your-gcp-project.iam", db_user)
-    } else {
-        db_user.to_string()
-    };
-
     let port = if request.port.is_empty() {
         "6666".to_string()
     } else {
         request.port.clone()
     };
 
-    let full_cmd = format!(
-        "tsh login --proxy='{}' --user='{}' && tsh db login --db-user='{}' --db-name='{}' '{}' && tsh proxy db --db-user='{}' --db-name='{}' --tunnel='{}' --port='{}'",
-        cfg.teleport_proxy,
-        cfg.teleport_user,
-        tsh_db_user,
-        db.db_name,
-        db.db_instance,
-        tsh_db_user,
-        db.db_name,
-        db.db_instance,
-        port,
-    );
+    let full_cmd = if db.db_type == "redis" {
+        redis_command(&cfg, &db, &port)
+    } else {
+        database_command(&cfg, &db, &request, &port)
+    };
 
     let event_name = format!("proxy-output-{}", db_id);
     let event_name_clone = event_name.clone();
@@ -146,14 +149,21 @@ pub async fn start_proxy(
         event_type: "output".to_string(),
     });
 
-    // Kill channel
-    let (kill_tx, kill_rx) = std::sync::mpsc::sync_channel::<()>(1);
-
     // Spawn PTY in separate thread
     let sessions_arc = Arc::clone(&sessions);
     let app_clone = app.clone();
 
     std::thread::spawn(move || {
+        let emit = |event_type: &str, text: String| {
+            let current = sessions_arc.lock().unwrap().is_latest(&db_id_clone, run_id);
+            if current {
+                let _ = app_clone.emit(&event_name_clone, ProxyEvent {
+                    text,
+                    event_type: event_type.to_string(),
+                });
+            }
+        };
+
         let pty_system = native_pty_system();
 
         let pair = match pty_system.openpty(PtySize {
@@ -164,14 +174,8 @@ pub async fn start_proxy(
         }) {
             Ok(p) => p,
             Err(e) => {
-                let _ = app_clone.emit(&event_name_clone, ProxyEvent {
-                    text: format!("Error opening PTY: {}\r\n", e),
-                    event_type: "error".to_string(),
-                });
-                let _ = app_clone.emit(&event_name_clone, ProxyEvent {
-                    text: String::new(),
-                    event_type: "closed".to_string(),
-                });
+                emit("error", format!("Error opening PTY: {}\r\n", e));
+                emit("closed", String::new());
                 return;
             }
         };
@@ -198,67 +202,102 @@ pub async fn start_proxy(
 
         cmd.arg(&full_cmd);
 
-        let _child = match pair.slave.spawn_command(cmd) {
+        let mut child = match pair.slave.spawn_command(cmd) {
             Ok(c) => c,
             Err(e) => {
-                let _ = app_clone.emit(&event_name_clone, ProxyEvent {
-                    text: format!("Error spawning command: {}\r\n", e),
-                    event_type: "error".to_string(),
-                });
-                let _ = app_clone.emit(&event_name_clone, ProxyEvent {
-                    text: String::new(),
-                    event_type: "closed".to_string(),
-                });
+                emit("error", format!("Error spawning command: {}\r\n", e));
+                emit("closed", String::new());
                 return;
             }
         };
 
-        // Store writer for sending input
+        // Store writer and killer for this run
         let writer = pair.master.take_writer().unwrap();
         {
             let mut sess = sessions_arc.lock().unwrap();
-            sess.writers.insert(db_id_clone.clone(), writer);
-            sess.killers.insert(db_id_clone.clone(), kill_tx);
+            // Superseded while spawning: nobody can reach this child through the map, so end it here
+            if !sess.is_latest(&db_id_clone, run_id) {
+                drop(sess);
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            sess.sessions.insert(
+                db_id_clone.clone(),
+                PtySession {
+                    id: run_id,
+                    writer,
+                    killer: child.clone_killer(),
+                },
+            );
         }
 
         let mut reader = pair.master.try_clone_reader().unwrap();
         let mut buf = [0u8; 1024];
 
         loop {
-            // Check kill signal (non-blocking)
-            if kill_rx.try_recv().is_ok() {
-                break;
-            }
-
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     let raw = &buf[..n];
                     // Strip ANSI escape codes
                     let text = strip_ansi(raw);
-                    let _ = app_clone.emit(&event_name_clone, ProxyEvent {
-                        text,
-                        event_type: "output".to_string(),
-                    });
+                    emit("output", text);
                 }
                 Err(_) => break,
             }
         }
 
-        // Cleanup
+        // Kill too, in case the loop ended on a read error, so wait() cannot hang
+        let _ = child.kill();
+        let _ = child.wait();
+
         {
             let mut sess = sessions_arc.lock().unwrap();
-            sess.writers.remove(&db_id_clone);
-            sess.killers.remove(&db_id_clone);
+            if sess.sessions.get(&db_id_clone).is_some_and(|s| s.id == run_id) {
+                sess.sessions.remove(&db_id_clone);
+            }
         }
 
-        let _ = app_clone.emit(&event_name_clone, ProxyEvent {
-            text: String::new(),
-            event_type: "closed".to_string(),
-        });
+        emit("closed", String::new());
     });
 
     Ok(())
+}
+
+fn database_command(cfg: &GlobalConfig, db: &Database, request: &ConnectRequest, port: &str) -> String {
+    let db_user = if request.access_type == "write" {
+        "telewriter"
+    } else {
+        "telereader"
+    };
+
+    let tsh_db_user = if request.provider == "gcp" {
+        format!("{}@your-gcp-project.iam", db_user)
+    } else {
+        db_user.to_string()
+    };
+
+    format!(
+        "tsh login --proxy='{}' --user='{}' && tsh db login --db-user='{}' --db-name='{}' '{}' && tsh proxy db --db-user='{}' --db-name='{}' --tunnel='{}' --port='{}'",
+        cfg.teleport_proxy,
+        cfg.teleport_user,
+        tsh_db_user,
+        db.db_name,
+        db.db_instance,
+        tsh_db_user,
+        db.db_name,
+        db.db_instance,
+        port,
+    )
+}
+
+// Redis/Valkey has no db user or db name to pick and no `tsh db login` step: login, then tunnel
+fn redis_command(cfg: &GlobalConfig, db: &Database, port: &str) -> String {
+    format!(
+        "tsh login --proxy='{}' --user='{}' && tsh proxy db --tunnel --port='{}' '{}'",
+        cfg.teleport_proxy, cfg.teleport_user, port, db.db_instance,
+    )
 }
 
 #[tauri::command]
@@ -266,11 +305,7 @@ pub fn stop_proxy(
     db_id: String,
     sessions: State<'_, Arc<Mutex<PtySessions>>>,
 ) -> Result<(), String> {
-    let mut sess = sessions.lock().unwrap();
-    if let Some(killer) = sess.killers.remove(&db_id) {
-        let _ = killer.try_send(());
-    }
-    sess.writers.remove(&db_id);
+    sessions.lock().unwrap().stop(&db_id);
     Ok(())
 }
 
@@ -281,11 +316,12 @@ pub fn send_input(
     sessions: State<'_, Arc<Mutex<PtySessions>>>,
 ) -> Result<(), String> {
     let mut sess = sessions.lock().unwrap();
-    if let Some(writer) = sess.writers.get_mut(&db_id) {
-        writer
+    if let Some(session) = sess.sessions.get_mut(&db_id) {
+        session
+            .writer
             .write_all(input.as_bytes())
             .map_err(|e| e.to_string())?;
-        writer.flush().map_err(|e| e.to_string())?;
+        session.writer.flush().map_err(|e| e.to_string())?;
     }
     Ok(())
 }

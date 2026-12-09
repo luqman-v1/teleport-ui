@@ -3,6 +3,7 @@ import { setupProxyListeners } from './modules/proxy.js'
 import { setupModals, closeModals } from './modules/modals.js'
 import { setupTerminalInput, closeTerminalInput } from './modules/terminal.js'
 import { setupNotificationListeners } from './modules/notifications.js'
+import { setupDropdowns } from './modules/dropdown.js'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { showToast } from './modules/utils.js'
@@ -22,6 +23,7 @@ setupProxyListeners()
 setupModals()
 setupTerminalInput()
 setupNotificationListeners()
+setupDropdowns()
 
 // Global Keyboard Shortcuts
 document.addEventListener('keydown', (e) => {

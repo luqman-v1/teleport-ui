@@ -5,11 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TeleDB Proxy</title>
-    <meta name="description" content="Teleport Database Proxy UI — Connect to your databases securely via Teleport.">
+    <meta name="description" content="Teleport Database Proxy UI. Open tsh proxy tunnels to your databases.">
     <link rel="icon" type="image/svg+xml" href="/src/favicon.svg">
-    <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-        rel="stylesheet">
     <link rel="stylesheet" href="/src/style.css">
 </head>
 
@@ -17,17 +14,13 @@
     <div id="app">
         <div class="app-container">
             <!-- Sidebar -->
-            <aside class="sidebar glass-panel">
+            <aside class="sidebar">
                 <div class="sidebar-header">
                     <div class="logo">
-                        <div class="logo-icon">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2">
-                                <path d="M22 12H2M22 12L16 6M22 12L16 18" />
-                                <circle cx="6" cy="12" r="2" />
-                            </svg>
-                        </div>
-                        <h1 class="logo-title">TeleDB Proxy</h1>
+                        <h1 class="logo-title" aria-label="TeleDB Proxy">
+                            <span class="logo-mark"><span class="logo-tele">Tele</span><span class="logo-db">DB</span></span>
+                        </h1>
+                        <span class="logo-sub" aria-hidden="true">proxy</span>
                     </div>
                     <button id="addDbBtn" class="btn btn-sm btn-outline" title="Add new database">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -66,7 +59,7 @@
                         </svg>
                         Logout (tsh)
                     </button>
-                    <div class="version-badge" id="versionBadge">v2.1.0 · Luqi</div>
+                    <div class="version-badge" id="versionBadge">v2.3.0 · Luqi</div>
                 </div>
             </aside>
 
@@ -75,33 +68,34 @@
                 <div id="welcomeScreen" class="screen active">
                     <div class="welcome-center">
                         <div class="welcome-icon">
-                            <div class="pulse-ring"></div>
-                            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="1.5">
                                 <ellipse cx="12" cy="5" rx="9" ry="3" />
                                 <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
                                 <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
                             </svg>
                         </div>
-                        <h2>Select a Database</h2>
-                        <p>Choose an instance from the left sidebar or add a new database configuration to get started.
-                        </p>
-                        <button id="welcomeAddBtn" class="btn btn-primary btn-glow">
+                        <h2>No database selected</h2>
+                        <p>Pick a database from the sidebar to open a tunnel, or add a Teleport instance first.</p>
+                        <button id="welcomeAddBtn" class="btn btn-primary">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2.5">
                                 <line x1="12" y1="5" x2="12" y2="19" />
                                 <line x1="5" y1="12" x2="19" y2="12" />
                             </svg>
-                            Add Database
+                            Add database
                         </button>
                     </div>
                 </div>
 
-                <div id="connectScreen" class="screen glass-panel">
+                <div id="connectScreen" class="screen">
                     <div class="connect-header">
                         <div>
                             <h2 id="selectedDbTitle">Database Name</h2>
-                            <span class="badge" id="selectedDbInstance">instance</span>
+                            <div class="connect-meta">
+                                <span id="selectedDbInstance">instance</span>
+                                <span class="connect-endpoint hidden" id="connectEndpoint"></span>
+                            </div>
                         </div>
                         <div class="connect-header-right">
                             <div class="connect-timer" id="connectTimer" style="display:none;">
@@ -123,14 +117,14 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label for="accessType">Access Type</label>
-                                <select id="accessType">
+                                <select id="accessType" data-dropdown>
                                     <option value="read">Read (telereader)</option>
-                                    <option value="write">Write (telewriter)</option>
+                                    <option value="write" data-tone="warn">Write (telewriter)</option>
                                 </select>
                             </div>
                             <div class="form-group">
                                 <label for="provider">Provider</label>
-                                <select id="provider">
+                                <select id="provider" data-dropdown>
                                     <option value="aws">AWS</option>
                                     <option value="gcp">GCP</option>
                                 </select>
@@ -142,7 +136,7 @@
                         </div>
 
                         <div class="form-actions">
-                            <button type="submit" class="btn btn-primary btn-glow" id="startBtn">
+                            <button type="submit" class="btn btn-primary" id="startBtn">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
                                     <polygon points="5 3 19 12 5 21 5 3" />
                                 </svg>
@@ -159,22 +153,16 @@
 
                     <div class="terminal-container">
                         <div class="terminal-header">
-                            <div class="terminal-dots">
-                                <span class="dot dot-red"></span>
-                                <span class="dot dot-yellow"></span>
-                                <span class="dot dot-green"></span>
-                            </div>
-                            <span class="terminal-title">Logs &amp; Terminal</span>
+                            <span class="terminal-title">Logs</span>
                         </div>
 
                         <!-- Interactive Input Overlay -->
                         <div class="terminal-input-overlay" id="inputOverlay">
-                            <div class="input-card glass-panel">
-                                <div class="input-card-icon">🔐</div>
+                            <div class="input-card">
                                 <h3 id="inputPromptLabel">Action Required</h3>
                                 <input type="password" id="terminalInput" autocomplete="off"
                                     placeholder="Enter here...">
-                                <button class="btn btn-primary btn-glow" id="submitInputBtn">Submit</button>
+                                <button class="btn btn-primary" id="submitInputBtn">Submit</button>
                             </div>
                         </div>
                     </div>
@@ -185,7 +173,7 @@
 
     <!-- Add DB Modal -->
     <div class="modal-backdrop" id="addDbModal">
-        <div class="modal glass-panel">
+        <div class="modal">
             <div class="modal-header">
                 <h2 id="addModalTitle">Add Database</h2>
                 <button class="btn-icon" id="closeModalBtn" aria-label="Close modal">
@@ -197,10 +185,17 @@
             </div>
             <form id="addDbForm">
                 <div class="form-group">
+                    <label for="newDbType">Type</label>
+                    <select id="newDbType" data-dropdown>
+                        <option value="database">Database (Postgres, MySQL)</option>
+                        <option value="redis">Redis / Valkey</option>
+                    </select>
+                </div>
+                <div class="form-group">
                     <label for="newLabel">Label</label>
                     <input type="text" id="newLabel" placeholder="e.g. Prod Core DB" required>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="newDbNameGroup">
                     <label for="newDbName">Database Name</label>
                     <input type="text" id="newDbName" placeholder="e.g. sb-prod-db" required>
                 </div>
@@ -226,7 +221,7 @@
 
     <!-- Settings Modal -->
     <div class="modal-backdrop" id="settingsModal">
-        <div class="modal glass-panel">
+        <div class="modal">
             <div class="modal-header">
                 <h2>Global Settings</h2>
                 <button class="btn-icon" id="closeSettingsBtn" aria-label="Close settings">

@@ -15,24 +15,24 @@ A desktop application for connecting to databases via [Teleport](https://gotelep
 ## Prerequisites
 
 - [Rust](https://www.rust-lang.org/tools/install) (stable)
-- [Node.js](https://nodejs.org/) (v18+)
+- [Bun](https://bun.sh/) (v1.2+)
 - Teleport CLI (`tsh`) installed and in PATH
 
 ## Development
 
 ```bash
-# Install Node dependencies
-npm install
+# Install dependencies
+bun install
 
 # Run the Tauri app in development mode
-npm run tauri dev
+bun run tauri dev
 ```
 
 ## Build
 
 ```bash
 # Build the application bundle for your platform
-npm run tauri build
+bun run tauri build
 ```
 
 The compiled binary will be in `src-tauri/target/release/bundle/`.
@@ -76,7 +76,3 @@ If you download the application outside the Mac App Store and see an error sayin
    xattr -cr "/Applications/TeleDB Proxy.app"
    ```
 4. Double-click the app to open it normally.
-
-## License
-
-Open sourced for [Stockbit](https://stockbit.com).

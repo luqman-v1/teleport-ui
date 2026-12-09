@@ -5,13 +5,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build & Dev Commands
 
 ```bash
-npm install              # Install frontend deps
+bun install              # Install frontend deps
 make dev                 # Run Tauri dev mode (sources ~/.cargo/env)
 make build               # Build production bundle
 make clean               # Remove target/, node_modules/, dist/
-npm run dev              # Standalone Vite dev server (no Tauri backend)
-npm run build            # Vite build only
-npm run tauri <cmd>      # Passthrough to Tauri CLI
+bun run dev              # Standalone Vite dev server (no Tauri backend)
+bun run build            # Vite build only
+bun run tauri <cmd>      # Passthrough to Tauri CLI
 ```
 
 No test runner, linter, or formatter configured — project is pre-v1 polish.
@@ -34,6 +34,7 @@ No test runner, linter, or formatter configured — project is pre-v1 polish.
 | `modals.js` | Add DB modal, Settings modal (teleport proxy & user config) |
 | `timer.js` | Elapsed-time display for active proxy sessions |
 | `utils.js` | `escapeHtml()`, `showToast()` |
+| `dropdown.js` | Replaces `<select data-dropdown>` with a styled listbox; the `<select>` stays as the value source |
 
 No component system, no virtual DOM — direct `getElementById` / `innerHTML` / `classList` patterns. Single `style.css` (~1k lines) with CSS custom properties, glassmorphism, animated gradient background. No Tailwind/PostCSS.
 

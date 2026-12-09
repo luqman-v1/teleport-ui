@@ -1,10 +1,37 @@
 import { invoke } from '@tauri-apps/api/core'
 import { showToast } from './utils.js'
-import { loadDatabases } from './database.js'
+import { loadDatabases, applyDbType } from './database.js'
 import { state } from './state.js'
 
 // Module-level state for add/edit modal
 let addModal = null
+
+function readDbForm(id) {
+    const dbType = document.getElementById('newDbType').value
+    return {
+        id,
+        label: document.getElementById('newLabel').value.trim(),
+        // Redis has no database name; the hidden field may still hold an old value
+        db_name: dbType === 'redis' ? '' : document.getElementById('newDbName').value.trim(),
+        db_instance: document.getElementById('newDbInstance').value.trim(),
+        port: document.getElementById('newPort').value.trim(),
+        group: document.getElementById('newGroup').value.trim(),
+        db_type: dbType,
+    }
+}
+
+function setDbType(value) {
+    const select = document.getElementById('newDbType')
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+// Redis has no database name, so the field is hidden and no longer required
+function syncTypeFields() {
+    const isRedis = document.getElementById('newDbType').value === 'redis'
+    document.getElementById('newDbNameGroup').classList.toggle('hidden', isRedis)
+    document.getElementById('newDbName').required = !isRedis
+}
 
 function closeAddModal() {
     if (!addModal) return
@@ -17,6 +44,7 @@ export function openEditModal(db) {
     state.editingDbId = db.id
     document.getElementById('addModalTitle').textContent = 'Edit Database'
     document.getElementById('addModalSaveBtn').textContent = 'Update Database'
+    setDbType(db.db_type || 'database')
     document.getElementById('newLabel').value = db.label || ''
     document.getElementById('newDbName').value = db.db_name || ''
     document.getElementById('newDbInstance').value = db.db_instance || ''
@@ -42,6 +70,8 @@ export function setupModals() {
     document.getElementById('welcomeAddBtn').addEventListener('click', openAddModal)
     document.getElementById('closeModalBtn').addEventListener('click', closeAddModal)
     document.getElementById('closeModalBtn2').addEventListener('click', closeAddModal)
+    document.getElementById('newDbType').addEventListener('change', syncTypeFields)
+    document.getElementById('addDbForm').addEventListener('reset', () => setTimeout(syncTypeFields))
 
     addModal.addEventListener('click', (e) => {
         if (e.target === addModal) closeAddModal()
@@ -52,14 +82,7 @@ export function setupModals() {
 
         if (state.editingDbId) {
             // Edit mode
-            const updatedDb = {
-                id: state.editingDbId,
-                label: document.getElementById('newLabel').value.trim(),
-                db_name: document.getElementById('newDbName').value.trim(),
-                db_instance: document.getElementById('newDbInstance').value.trim(),
-                port: document.getElementById('newPort').value.trim(),
-                group: document.getElementById('newGroup').value.trim(),
-            }
+            const updatedDb = readDbForm(state.editingDbId)
 
             // Stop proxy if running
             if (state.sessions[state.editingDbId]?.isRunning) {
@@ -80,6 +103,8 @@ export function setupModals() {
                     state.currentDb.db_instance = updatedDb.db_instance
                     state.currentDb.port = updatedDb.port
                     state.currentDb.group = updatedDb.group
+                    state.currentDb.db_type = updatedDb.db_type
+                    applyDbType(state.currentDb)
 
                     document.getElementById('selectedDbTitle').textContent = updatedDb.label
                     document.getElementById('selectedDbInstance').textContent = updatedDb.db_instance
@@ -98,14 +123,7 @@ export function setupModals() {
             }
         } else {
             // Add mode
-            const newDb = {
-                id: String(Date.now()),
-                label: document.getElementById('newLabel').value.trim(),
-                db_name: document.getElementById('newDbName').value.trim(),
-                db_instance: document.getElementById('newDbInstance').value.trim(),
-                port: document.getElementById('newPort').value.trim(),
-                group: document.getElementById('newGroup').value.trim(),
-            }
+            const newDb = readDbForm(String(Date.now()))
 
             try {
                 await invoke('save_database', { db: newDb })
